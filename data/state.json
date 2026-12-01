@@ -321,11 +321,11 @@
     "today": 1796076000
   },
   "lastUpdateStatus": {
-    "status": "parsed",
-    "ok": true,
-    "code": 200,
-    "message": null,
-    "at": "2026-11-30T22:51:53.856Z"
+    "status": "failed",
+    "ok": false,
+    "code": null,
+    "message": "fact отсутствует",
+    "at": "2026-12-01T01:47:13.476Z"
   },
   "meta": {
     "schemaVersion": "1.0.0"

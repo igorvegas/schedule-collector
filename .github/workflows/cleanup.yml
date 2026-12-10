@@ -31,12 +31,16 @@ jobs:
             --jq ".workflow_runs[] | select(.created_at < \"${cutoff}\" and .id != ${GITHUB_RUN_ID}) | \"\(.id) \(.status)\"")
           total=0
           failed=0
+          stuck=0
           while read -r id status; do
             [ -z "${id:-}" ] && continue
             total=$((total + 1))
             if [ "$status" != "completed" ]; then
               echo "run ${id} в статусе ${status} — отменяю"
-              gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/force-cancel" --silent 2>&1 || true
+              # сначала обычная отмена, force-cancel — только если она не помогла
+              gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/cancel" --silent 2>&1 \
+                || gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/force-cancel" --silent 2>&1 \
+                || true
               sleep 3
             fi
             ok=0
@@ -49,10 +53,17 @@ jobs:
               sleep $((attempt * 5))
             done
             if [ "$ok" -ne 1 ]; then
-              failed=$((failed + 1))
-              echo "::warning::не удалось удалить run ${id} (${status}): ${out}"
+              if [ "$status" != "completed" ]; then
+                # «зависший» run на стороне GitHub: его нельзя ни отменить, ни удалить.
+                # Это не ошибка скрипта — не валим job, просто предупреждаем.
+                stuck=$((stuck + 1))
+                echo "::warning::run ${id} завис в статусе ${status} и не удаляется: ${out}"
+              else
+                failed=$((failed + 1))
+                echo "::warning::не удалось удалить run ${id} (${status}): ${out}"
+              fi
             fi
             sleep 0.3   # не упираться во вторичный rate limit
           done <<< "$runs"
-          echo "найдено: ${total}, не удалось удалить: ${failed}"
+          echo "найдено: ${total}, не удалось удалить: ${failed}, зависших (не удаляются): ${stuck}"
           [ "$failed" -eq 0 ]

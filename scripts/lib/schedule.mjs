@@ -75,3 +75,29 @@ export function failureStatus(message, at = new Date().toISOString()) {
 export function sameFailure(existing, next) {
   return Boolean(existing) && existing.ok === false && existing.message === next.message;
 }
+
+const ENTITIES = { '&nbsp;': ' ', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&amp;': '&' };
+
+export function attentionFromHtml(html) {
+  if (typeof html !== 'string') return null;
+  const text = html
+    .replace(/<br\s*\/?>|<\/(p|div|li)>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&(nbsp|lt|gt|quot|#39|amp);/g, (m) => ENTITIES[m])
+    .replace(/\u00a0/g, ' ')
+    .split('\n')
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+  return text || null;
+}
+
+export function attentionText(attention) {
+  return typeof attention?.text === 'string' ? attention.text : null;
+}
+
+export function buildAttention(text, previous, at = new Date().toISOString()) {
+  if (!text) return null;
+  if (attentionText(previous) === text && previous.since) return previous;
+  return { text, since: at };
+}

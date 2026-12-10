@@ -3,6 +3,9 @@ import path from 'node:path';
 import { chromium } from 'playwright-core';
 import {
   SCHEMA_VERSION,
+  attentionFromHtml,
+  attentionText,
+  buildAttention,
   extractAssigned,
   failureStatus,
   okStatus,
@@ -60,7 +63,13 @@ async function fetchOnce(context) {
         log(`страница без данных, ${html.length} байт, ${markers}${small}`);
       }
     }
-    return { fact };
+    let attention = null;
+    try {
+      attention = attentionFromHtml(
+        await page.evaluate(() => document.querySelector('.m-attention__text')?.innerHTML ?? null),
+      );
+    } catch {}
+    return { fact, attention };
   } finally {
     await page.close();
   }
@@ -93,9 +102,9 @@ try {
 for (let attempt = 1; context && attempt <= MAX_RETRY && !result; attempt++) {
   try {
     log(`попытка ${attempt}/${MAX_RETRY}`);
-    const { fact } = await fetchOnce(context);
+    const { fact, attention } = await fetchOnce(context);
     const v = validateFact(fact);
-    if (v.ok) result = { fact };
+    if (v.ok) result = { fact, attention };
     else lastReason = v.reason;
   } catch (e) {
     lastReason = e.message.split('\n')[0];
@@ -129,12 +138,14 @@ if (!result) {
   process.exit(0);
 }
 
-const { fact } = result;
+const { fact, attention: newAttentionText } = result;
 const oldFact = existing?.fact;
+const oldAttentionText = attentionText(existing?.attention);
 const recovered = existing?.lastUpdateStatus?.ok === false;
 const hasMeta = existing?.meta?.schemaVersion === SCHEMA_VERSION;
 const now = new Date().toISOString();
 let changed = true;
+let attentionChanged = false;
 
 if (oldFact) {
   const sameData = JSON.stringify(oldFact.data) === JSON.stringify(fact.data);
@@ -142,7 +153,8 @@ if (oldFact) {
   const oldTs = parseUpdate(oldFact.update);
   const newTs = parseUpdate(fact.update);
   const older = oldTs !== null && newTs !== null && newTs < oldTs;
-  changed = !(sameData && sameUpdate) && !older;
+  attentionChanged = !older && newAttentionText !== oldAttentionText;
+  changed = (!(sameData && sameUpdate) && !older) || attentionChanged;
   if (older) log(`сайт отдал более старую версию (${fact.update} < ${oldFact.update}), пропускаю`);
   if (!changed && !recovered && hasMeta) {
     log(`без изменений (update=${fact.update})`);
@@ -150,7 +162,9 @@ if (oldFact) {
   }
 }
 
-const base = changed || !existing ? { lastUpdated: now, fact } : { lastUpdated: existing.lastUpdated, fact: oldFact };
+const base = changed || !existing
+  ? { lastUpdated: now, fact, attention: buildAttention(newAttentionText, existing?.attention, now) }
+  : { lastUpdated: existing.lastUpdated, fact: oldFact, attention: existing.attention ?? null };
 await writeOut({
   ...base,
   lastUpdateStatus: okStatus(now),
@@ -158,7 +172,7 @@ await writeOut({
 });
 log(
   changed
-    ? `записано: update=${fact.update}`
+    ? `записано: update=${fact.update}${attentionChanged ? ', attention изменён' : ''}`
     : recovered
       ? `статус восстановлен (update=${oldFact.update})`
       : `добавлена версия формата (update=${oldFact.update})`,

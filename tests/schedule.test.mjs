@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   SCHEMA_VERSION,
+  attentionFromHtml,
+  attentionText,
+  buildAttention,
   extractAssigned,
   failureStatus,
   okStatus,
@@ -69,4 +72,32 @@ test('sameFailure: повтор той же ошибки не считается
 test('okStatus и версия схемы', () => {
   assert.equal(okStatus().ok, true);
   assert.match(SCHEMA_VERSION, /^\d+\.\d+\.\d+$/);
+});
+
+test('attentionFromHtml: абзацы и переносы становятся строками, теги и сущности убираются', () => {
+  const h = '<p>За наказом <b>НЕК</b>&nbsp;Укренерго</p>\n<p>11 грудня &amp; далі<br>Терміни  можуть<br/> бути подовжені</p><p> </p>';
+  assert.equal(
+    attentionFromHtml(h),
+    'За наказом НЕК Укренерго\n11 грудня & далі\nТерміни можуть\nбути подовжені',
+  );
+});
+
+test('attentionFromHtml: пусто или нет блока -> null', () => {
+  assert.equal(attentionFromHtml(null), null);
+  assert.equal(attentionFromHtml(undefined), null);
+  assert.equal(attentionFromHtml(' <p>&nbsp;</p> <br> '), null);
+});
+
+test('buildAttention: новый текст получает since, тот же текст сохраняет прежний since', () => {
+  const first = buildAttention('текст', null, 't1');
+  assert.deepEqual(first, { text: 'текст', since: 't1' });
+  assert.deepEqual(buildAttention('текст', first, 't2'), { text: 'текст', since: 't1' });
+  assert.deepEqual(buildAttention('другой', first, 't3'), { text: 'другой', since: 't3' });
+});
+
+test('buildAttention: пустой текст -> null, attentionText читает безопасно', () => {
+  assert.equal(buildAttention(null, { text: 'x', since: 't' }, 't2'), null);
+  assert.equal(attentionText(null), null);
+  assert.equal(attentionText({}), null);
+  assert.equal(attentionText({ text: 'x', since: 't' }), 'x');
 });

@@ -1,18 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
-import {
-  SCHEMA_VERSION,
-  attentionFromHtml,
-  attentionText,
-  buildAttention,
-  extractAssigned,
-  failureStatus,
-  okStatus,
-  parseUpdate,
-  sameFailure,
-  validateFact,
-} from './lib/schedule.mjs';
+import { attentionFromHtml, extractAssigned, validateFact } from './lib/schedule.mjs';
+import { decideFailure, decideSuccess } from './lib/decide.mjs';
 
 const SOURCE_URL = (process.env.SOURCE_URL || '').trim();
 if (!/^https?:\/\//i.test(SOURCE_URL)) {
@@ -128,52 +118,31 @@ const existing = await readExisting();
 if (!result) {
   const message = redact(lastReason);
   console.warn(`::warning::Не удалось получить график после ${MAX_RETRY} попыток: ${message}`);
-  if (existing?.fact) {
-    const status = failureStatus(message);
-    if (!sameFailure(existing.lastUpdateStatus, status)) {
-      await writeOut({ ...existing, lastUpdateStatus: status });
-      log('записан статус ошибки');
-    }
+  const failure = decideFailure(existing, message);
+  if (failure.write) {
+    await writeOut(failure.state);
+    log('записан статус ошибки');
   }
   process.exit(0);
 }
 
-const { fact, attention: newAttentionText } = result;
+const decision = decideSuccess(existing, result);
+const { fact } = result;
 const oldFact = existing?.fact;
-const oldAttentionText = attentionText(existing?.attention);
-const recovered = existing?.lastUpdateStatus?.ok === false;
-const hasMeta = existing?.meta?.schemaVersion === SCHEMA_VERSION;
-const now = new Date().toISOString();
-let changed = true;
-let attentionChanged = false;
 
-if (oldFact) {
-  const sameData = JSON.stringify(oldFact.data) === JSON.stringify(fact.data);
-  const sameUpdate = oldFact.update === fact.update;
-  const oldTs = parseUpdate(oldFact.update);
-  const newTs = parseUpdate(fact.update);
-  const older = oldTs !== null && newTs !== null && newTs < oldTs;
-  attentionChanged = !older && newAttentionText !== oldAttentionText;
-  changed = (!(sameData && sameUpdate) && !older) || attentionChanged;
-  if (older) log(`сайт отдал более старую версию (${fact.update} < ${oldFact.update}), пропускаю`);
-  if (!changed && !recovered && hasMeta) {
-    log(`без изменений (update=${fact.update})`);
-    process.exit(0);
-  }
+if (decision.older) {
+  log(`сайт отдал более старую версию (${fact.update} < ${oldFact.update}), пропускаю`);
+}
+if (!decision.write) {
+  log(`без изменений (update=${fact.update})`);
+  process.exit(0);
 }
 
-const base = changed || !existing
-  ? { lastUpdated: now, fact, attention: buildAttention(newAttentionText, existing?.attention, now) }
-  : { lastUpdated: existing.lastUpdated, fact: oldFact, attention: existing.attention ?? null };
-await writeOut({
-  ...base,
-  lastUpdateStatus: okStatus(now),
-  meta: { schemaVersion: SCHEMA_VERSION },
-});
+await writeOut(decision.state);
 log(
-  changed
-    ? `записано: update=${fact.update}${attentionChanged ? ', attention изменён' : ''}`
-    : recovered
+  decision.changed
+    ? `записано: update=${fact.update}${decision.attentionChanged ? ', attention изменён' : ''}`
+    : decision.recovered
       ? `статус восстановлен (update=${oldFact.update})`
       : `добавлена версия формата (update=${oldFact.update})`,
 );
